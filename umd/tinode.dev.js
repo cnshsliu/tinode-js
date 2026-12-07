@@ -5748,6 +5748,12 @@ class Topic {
       }
     }
   }
+  markUnavailable(ranges) {
+    this._processDelMessages(this.clear || 0, ranges.map(r => ({
+      low: r.low,
+      hi: r.hi || r.low + 1
+    })));
+  }
   _allMessagesReceived(count) {
     if (this.onAllMessagesReceived) {
       this.onAllMessagesReceived(count);
@@ -6611,6 +6617,12 @@ class Tinode {
               const topic = this.#cacheGet('topic', pkt.ctrl.topic);
               if (topic) {
                 topic._allMessagesReceived(pkt.ctrl.params.count);
+              }
+              if (Array.isArray(pkt.ctrl.params.missing) && pkt.ctrl.params.missing.length > 0) {
+                const topic = this.#cacheGet('topic', pkt.ctrl.topic);
+                if (topic) {
+                  topic.markUnavailable(pkt.ctrl.params.missing);
+                }
               }
             } else if (pkt.ctrl.params.what == 'sub') {
               const topic = this.#cacheGet('topic', pkt.ctrl.topic);

@@ -355,6 +355,9 @@ export default class Topic {
     // Send data.
     pub._sending = true;
     pub._failed = false;
+    // Keep the outgoing message in the local store right away: it is shown as
+    // "sending" and gets its server sequence number by swapMessageId below.
+    this._messages.put(pub);
 
     // Extract refereces to attachments and out of band image records.
     let attachments = null;

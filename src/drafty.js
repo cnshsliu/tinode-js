@@ -2823,5 +2823,11 @@ function stringToGraphemes(str) {
 }
 
 if (typeof module != 'undefined') {
-  module.exports = Drafty;
+  try {
+    module.exports = Drafty; // CommonJS consumers; ESM consumers use the export below.
+  } catch {
+    // The module is loaded as ESM: `module.exports` is read-only there.
+  }
 }
+
+export default Drafty;

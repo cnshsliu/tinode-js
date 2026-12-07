@@ -502,7 +502,9 @@ export default class DB {
         this.#logger('PCache', 'addMessage', event.target.error);
         reject(event.target.error);
       };
-      trx.objectStore('message').add(DB.#serializeMessage(null, msg));
+      // put, not add: the same message can arrive twice (once from the reply
+      // that assigns its sequence number, once as the server's echo).
+      trx.objectStore('message').put(DB.#serializeMessage(null, msg));
       trx.commit();
     });
   }

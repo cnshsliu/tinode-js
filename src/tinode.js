@@ -468,7 +468,8 @@ export class Tinode {
         }
         this.logger("Failed to initialize persistent cache:", err);
       });
-    } else {
+    } else if (IndexedDBProvider) {
+      // Without IndexedDB (Node, private modes) there is no cache to delete.
       this._db.deleteDatabase().then(_ => {
         if (onComplete) {
           onComplete();
