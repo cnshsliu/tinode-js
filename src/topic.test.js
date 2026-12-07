@@ -47,3 +47,36 @@ describe('Topic subscription persistence', () => {
     expect(db.updSubscription).not.toHaveBeenCalled();
   });
 });
+
+describe('History the server no longer has', () => {
+  let topic;
+  let db;
+
+  beforeEach(() => {
+    db = {
+      addDelLog: jest.fn(),
+      remMessages: jest.fn()
+    };
+    topic = new Topic('grpTest');
+    topic._tinode = {_db: db, isMe: () => false};
+    // The client has 1, 2 and 5; it never got 3 and 4.
+    topic._messages.put({seq: 1});
+    topic._messages.put({seq: 2});
+    topic._messages.put({seq: 5});
+  });
+
+  test('a gap is reported until the server says the messages are gone', () => {
+    expect(topic.msgHasMoreMessages(1, 6, true)).toEqual([{low: 3, hi: 5}]);
+
+    topic.markUnavailable([{low: 3, hi: 5}]);
+
+    expect(topic.msgHasMoreMessages(1, 6, true)).toEqual([]);
+    expect(db.addDelLog).toHaveBeenCalledWith('grpTest', 0, [{low: 3, hi: 5}]);
+  });
+
+  test('a single missing sequence is a one-message range', () => {
+    topic.markUnavailable([{low: 3}]);
+    expect(db.addDelLog).toHaveBeenCalledWith('grpTest', 0, [{low: 3, hi: 4}]);
+    expect(topic.msgHasMoreMessages(1, 6, true)).toEqual([{low: 4, hi: 5}]);
+  });
+});

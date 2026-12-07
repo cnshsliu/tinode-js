@@ -607,6 +607,14 @@ export class Tinode {
               if (topic) {
                 topic._allMessagesReceived(pkt.ctrl.params.count);
               }
+              if (Array.isArray(pkt.ctrl.params.missing) && pkt.ctrl.params.missing.length > 0) {
+                // iTango server: sequence numbers it no longer has. Remember them,
+                // otherwise they look like a gap that never fills.
+                const topic = this.#cacheGet('topic', pkt.ctrl.topic);
+                if (topic) {
+                  topic.markUnavailable(pkt.ctrl.params.missing);
+                }
+              }
             } else if (pkt.ctrl.params.what == 'sub') {
               // code=204, the topic has no (refreshed) subscriptions.
               const topic = this.#cacheGet('topic', pkt.ctrl.topic);

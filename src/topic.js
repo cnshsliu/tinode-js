@@ -2059,6 +2059,20 @@ export default class Topic {
       }
     }
   }
+  /**
+   * Record sequence ranges the server no longer has (deleted after every member
+   * acknowledged them, or expired). They stop being reported as gaps by
+   * {@link Topic#msgHasMoreMessages}.
+   * @memberof Tinode.Topic#
+   * @param {Array.<Range>} ranges - half-open ranges [{low, hi}] to forget.
+   */
+  markUnavailable(ranges) {
+    this._processDelMessages(this.clear || 0, ranges.map(r => ({
+      low: r.low,
+      hi: r.hi || (r.low + 1)
+    })));
+  }
+
   // Topic is informed that the entire response to {get what=data} has been received.
   _allMessagesReceived(count) {
 
