@@ -613,7 +613,8 @@ export class Tinode {
                 // otherwise they look like a gap that never fills.
                 const topic = this.#cacheGet('topic', pkt.ctrl.topic);
                 if (topic) {
-                  topic.markUnavailable(pkt.ctrl.params.missing);
+                  // The server sends its ranges as {Low, Hi}.
+                  topic.markUnavailable(pkt.ctrl.params.missing.map(r => ({ low: r.Low, hi: r.Hi })));
                 }
               }
             } else if (pkt.ctrl.params.what == 'sub') {

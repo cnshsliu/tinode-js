@@ -2070,6 +2070,8 @@ export default class Topic {
    * @param {Array.<Range>} ranges - half-open ranges [{low, hi}] to forget.
    */
   markUnavailable(ranges) {
+    // A range without a usable low end would be an invalid storage key.
+    ranges = (ranges || []).filter(r => r && Number.isFinite(r.low));
     this._processDelMessages(this.clear || 0, ranges.map(r => ({
       low: r.low,
       hi: r.hi || (r.low + 1)
