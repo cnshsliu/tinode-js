@@ -1121,7 +1121,7 @@ class DB {
         this.#logger('PCache', 'addMessage', event.target.error);
         reject(event.target.error);
       };
-      trx.objectStore('message').add(DB.#serializeMessage(null, msg));
+      trx.objectStore('message').put(DB.#serializeMessage(null, msg));
       trx.commit();
     });
   }
@@ -1432,9 +1432,11 @@ class DB {
 /*!***********************!*\
   !*** ./src/drafty.js ***!
   \***********************/
-/***/ (function(module) {
+/***/ (function(module, __webpack_exports__, __webpack_require__) {
 
 "use strict";
+__webpack_require__.r(__webpack_exports__);
+/* module decorator */ module = __webpack_require__.hmd(module);
 /**
  * @copyright 2015-2026 Tinode LLC.
  * @summary Minimally rich text representation and formatting for Tinode.
@@ -3237,8 +3239,11 @@ function stringToGraphemes(str) {
   return Array.from(segmenter.segment(str));
 }
 if (true) {
-  module.exports = Drafty;
+  try {
+    module.exports = Drafty;
+  } catch {}
 }
+/* harmony default export */ __webpack_exports__["default"] = (Drafty);
 
 /***/ }),
 
@@ -4576,7 +4581,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _comm_error_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./comm-error.js */ "./src/comm-error.js");
 /* harmony import */ var _config_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./config.js */ "./src/config.js");
 /* harmony import */ var _drafty_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./drafty.js */ "./src/drafty.js");
-/* harmony import */ var _drafty_js__WEBPACK_IMPORTED_MODULE_4___default = /*#__PURE__*/__webpack_require__.n(_drafty_js__WEBPACK_IMPORTED_MODULE_4__);
 /* harmony import */ var _meta_builder_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./meta-builder.js */ "./src/meta-builder.js");
 /* harmony import */ var _utils_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ./utils.js */ "./src/utils.js");
 
@@ -4728,10 +4732,11 @@ class Topic {
     }
     pub._sending = true;
     pub._failed = false;
+    this._messages.put(pub);
     let attachments = null;
-    if (_drafty_js__WEBPACK_IMPORTED_MODULE_4___default().hasEntities(pub.content)) {
+    if (_drafty_js__WEBPACK_IMPORTED_MODULE_4__["default"].hasEntities(pub.content)) {
       attachments = [];
-      _drafty_js__WEBPACK_IMPORTED_MODULE_4___default().entities(pub.content, data => {
+      _drafty_js__WEBPACK_IMPORTED_MODULE_4__["default"].entities(pub.content, data => {
         if (data) {
           if (data.ref) {
             attachments.push(data.ref);
@@ -5498,7 +5503,7 @@ class Topic {
       this._minSeq = data.seq;
     }
     const outgoing = !this.isChannelType() && !data.from || this._tinode.isMe(data.from);
-    if (data.head && data.head.webrtc && data.head.mime == _drafty_js__WEBPACK_IMPORTED_MODULE_4___default().getContentType() && data.content) {
+    if (data.head && data.head.webrtc && data.head.mime == _drafty_js__WEBPACK_IMPORTED_MODULE_4__["default"].getContentType() && data.content) {
       const upd = {
         state: data.head.webrtc,
         duration: data.head['webrtc-duration'],
@@ -5507,7 +5512,7 @@ class Topic {
       if (data.head.vc) {
         upd.vc = true;
       }
-      data.content = _drafty_js__WEBPACK_IMPORTED_MODULE_4___default().updateVideoCall(data.content, upd);
+      data.content = _drafty_js__WEBPACK_IMPORTED_MODULE_4__["default"].updateVideoCall(data.content, upd);
     }
     if (!data._noForwarding) {
       this._messages.put(data);
@@ -5749,6 +5754,7 @@ class Topic {
     }
   }
   markUnavailable(ranges) {
+    ranges = (ranges || []).filter(r => r && Number.isFinite(r.low));
     this._processDelMessages(this.clear || 0, ranges.map(r => ({
       low: r.low,
       hi: r.hi || r.low + 1
@@ -6111,8 +6117,8 @@ const PACKAGE_VERSION = "0.25.5";
 /******/ 		}
 /******/ 		// Create a new module (and put it into the cache)
 /******/ 		var module = __webpack_module_cache__[moduleId] = {
-/******/ 			// no module.id needed
-/******/ 			// no module.loaded needed
+/******/ 			id: moduleId,
+/******/ 			loaded: false,
 /******/ 			exports: {}
 /******/ 		};
 /******/ 	
@@ -6125,21 +6131,14 @@ const PACKAGE_VERSION = "0.25.5";
 /******/ 		}
 /******/ 		__webpack_modules__[moduleId](module, module.exports, __webpack_require__);
 /******/ 	
+/******/ 		// Flag the module as loaded
+/******/ 		module.loaded = true;
+/******/ 	
 /******/ 		// Return the exports of the module
 /******/ 		return module.exports;
 /******/ 	}
 /******/ 	
 /************************************************************************/
-/******/ 	/* webpack/runtime/compat get default export */
-/******/ 	// getDefaultExport function for compatibility with non-harmony modules
-/******/ 	__webpack_require__.n = function(module) {
-/******/ 		var getter = module && module.__esModule ?
-/******/ 			function() { return module['default']; } :
-/******/ 			function() { return module; };
-/******/ 		__webpack_require__.d(getter, { a: getter });
-/******/ 		return getter;
-/******/ 	};
-/******/ 	
 /******/ 	/* webpack/runtime/define property getters */
 /******/ 	// define getter/value functions for harmony exports
 /******/ 	__webpack_require__.d = function(exports, definition) {
@@ -6159,6 +6158,19 @@ const PACKAGE_VERSION = "0.25.5";
 /******/ 			if (typeof window === 'object') return window;
 /******/ 		}
 /******/ 	})();
+/******/ 	
+/******/ 	/* webpack/runtime/harmony module decorator */
+/******/ 	__webpack_require__.hmd = function(module) {
+/******/ 		module = Object.create(module);
+/******/ 		if (!module.children) module.children = [];
+/******/ 		Object.defineProperty(module, 'exports', {
+/******/ 			enumerable: true,
+/******/ 			set: function() {
+/******/ 				throw new Error('ES Modules may not assign module.exports or exports.*, Use ESM export syntax, instead: ' + module.id);
+/******/ 			}
+/******/ 		});
+/******/ 		return module;
+/******/ 	};
 /******/ 	
 /******/ 	/* webpack/runtime/hasOwnProperty shorthand */
 /******/ 	__webpack_require__.o = function(obj, prop) { return Object.prototype.hasOwnProperty.call(obj, prop); };
@@ -6183,7 +6195,7 @@ var __webpack_exports__ = {};
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   AccessMode: function() { return /* reexport safe */ _access_mode_js__WEBPACK_IMPORTED_MODULE_0__["default"]; },
-/* harmony export */   Drafty: function() { return /* reexport default from dynamic */ _drafty_js__WEBPACK_IMPORTED_MODULE_5___default.a; },
+/* harmony export */   Drafty: function() { return /* reexport safe */ _drafty_js__WEBPACK_IMPORTED_MODULE_5__["default"]; },
 /* harmony export */   TheCard: function() { return /* reexport safe */ _the_card_js__WEBPACK_IMPORTED_MODULE_11__["default"]; },
 /* harmony export */   Tinode: function() { return /* binding */ Tinode; }
 /* harmony export */ });
@@ -6193,7 +6205,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _connection_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./connection.js */ "./src/connection.js");
 /* harmony import */ var _db_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./db.js */ "./src/db.js");
 /* harmony import */ var _drafty_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./drafty.js */ "./src/drafty.js");
-/* harmony import */ var _drafty_js__WEBPACK_IMPORTED_MODULE_5___default = /*#__PURE__*/__webpack_require__.n(_drafty_js__WEBPACK_IMPORTED_MODULE_5__);
 /* harmony import */ var _large_file_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ./large-file.js */ "./src/large-file.js");
 /* harmony import */ var _meta_builder_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./meta-builder.js */ "./src/meta-builder.js");
 /* harmony import */ var _topic_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./topic.js */ "./src/topic.js");
@@ -6454,7 +6465,7 @@ class Tinode {
       this._humanLanguage = navigator.language || 'en-US';
     }
     _connection_js__WEBPACK_IMPORTED_MODULE_3__["default"].logger = this.logger;
-    (_drafty_js__WEBPACK_IMPORTED_MODULE_5___default().logger) = this.logger;
+    _drafty_js__WEBPACK_IMPORTED_MODULE_5__["default"].logger = this.logger;
     if (config.transport != 'lp' && config.transport != 'ws') {
       config.transport = detectTransport();
     }
@@ -6515,7 +6526,7 @@ class Tinode {
         }
         this.logger("Failed to initialize persistent cache:", err);
       });
-    } else {
+    } else if (IndexedDBProvider) {
       this._db.deleteDatabase().then(_ => {
         if (onComplete) {
           onComplete();
@@ -6621,7 +6632,10 @@ class Tinode {
               if (Array.isArray(pkt.ctrl.params.missing) && pkt.ctrl.params.missing.length > 0) {
                 const topic = this.#cacheGet('topic', pkt.ctrl.topic);
                 if (topic) {
-                  topic.markUnavailable(pkt.ctrl.params.missing);
+                  topic.markUnavailable(pkt.ctrl.params.missing.map(r => ({
+                    low: r.Low,
+                    hi: r.Hi
+                  })));
                 }
               }
             } else if (pkt.ctrl.params.what == 'sub') {
@@ -7211,10 +7225,10 @@ class Tinode {
   }
   createMessage(topic, content, noEcho) {
     const pkt = this.#initPacket('pub', topic);
-    let dft = typeof content == 'string' ? _drafty_js__WEBPACK_IMPORTED_MODULE_5___default().parse(content) : content;
-    if (dft && !_drafty_js__WEBPACK_IMPORTED_MODULE_5___default().isPlainText(dft)) {
+    let dft = typeof content == 'string' ? _drafty_js__WEBPACK_IMPORTED_MODULE_5__["default"].parse(content) : content;
+    if (dft && !_drafty_js__WEBPACK_IMPORTED_MODULE_5__["default"].isPlainText(dft)) {
       pkt.pub.head = {
-        mime: _drafty_js__WEBPACK_IMPORTED_MODULE_5___default().getContentType()
+        mime: _drafty_js__WEBPACK_IMPORTED_MODULE_5__["default"].getContentType()
       };
       content = dft;
     }
@@ -7442,7 +7456,7 @@ class Tinode {
     return this._serverInfo;
   }
   report(action, target) {
-    return this.publish(_config_js__WEBPACK_IMPORTED_MODULE_1__.TOPIC_SYS, _drafty_js__WEBPACK_IMPORTED_MODULE_5___default().attachJSON(null, {
+    return this.publish(_config_js__WEBPACK_IMPORTED_MODULE_1__.TOPIC_SYS, _drafty_js__WEBPACK_IMPORTED_MODULE_5__["default"].attachJSON(null, {
       'action': action,
       'target': target
     }));
