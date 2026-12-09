@@ -1,0 +1,38 @@
+# Build and test on every push: the unit tests, both bundles, and the two
+# properties the iTango web client relies on: the sources import as an ES
+# module, and the UMD bundle loads under Node.
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      # `npm run build` also rewrites the sources in place (format, version);
+      # a build must not change the checkout, so the two steps are run alone.
+      - name: Bundles
+        run: |
+          npm run build:prod
+          npm run build:dev
+      - name: Tests
+        run: npm test
+      - name: The sources import as an ES module
+        run: node --input-type=module -e "import('./src/tinode.js').then(m => { if (typeof m.Tinode !== 'function') throw new Error('no Tinode export'); });"
+      - name: The UMD bundle loads and connects nothing
+        run: |
+          node -e "
+            const m = require('./umd/tinode.dev.js');
+            if (typeof m.Tinode !== 'function' || typeof m.Drafty !== 'object') throw new Error('bad bundle');
+            console.log('umd bundle ok');
+          "
