@@ -1,5 +1,7 @@
 # Javascript bindings for Tinode
 
+[![ci](https://github.com/cnshsliu/tinode-js/actions/workflows/ci.yml/badge.svg)](https://github.com/cnshsliu/tinode-js/actions/workflows/ci.yml)
+
 This SDK implements [Tinode](https://github.com/tinode/chat) client-side protocol for the browser based applications. See it in action
 at https://web.tinode.co/ and https://sandbox.tinode.co/ ([full source](https://github.com/tinode/webapp)).
 
