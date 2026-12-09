@@ -1,6 +1,6 @@
 # Build and test on every push: the unit tests, both bundles, and the two
-# properties the iTango web client relies on: the sources import as an ES
-# module, and the UMD bundle loads under Node.
+# properties the iTango web client relies on: the sources bundle (it imports
+# them as an ES module) and the UMD bundle loads under Node.
 name: ci
 
 on:
@@ -27,12 +27,15 @@ jobs:
           npm run build:dev
       - name: Tests
         run: npm test
-      - name: The sources import as an ES module
-        run: node --input-type=module -e "import('./src/tinode.js').then(m => { if (typeof m.Tinode !== 'function') throw new Error('no Tinode export'); });"
-      - name: The UMD bundle loads and connects nothing
+      # The sources are plain ESM without file extensions: bundlers such as
+      # Vite resolve them (the iTango web client imports them that way), raw
+      # Node does not. The webpack builds above are that check.
+      - name: Both bundles load under Node with their exports
         run: |
           node -e "
-            const m = require('./umd/tinode.dev.js');
-            if (typeof m.Tinode !== 'function' || typeof m.Drafty !== 'object') throw new Error('bad bundle');
-            console.log('umd bundle ok');
+            for (const f of ['./umd/tinode.dev.js', './umd/tinode.prod.js']) {
+              const m = require(f);
+              if (typeof m.Tinode !== 'function' || typeof m.Drafty.appendImage !== 'function') throw new Error('bad bundle ' + f);
+              console.log(f, 'ok', m.Tinode.name);
+            }
           "
