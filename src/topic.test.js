@@ -48,6 +48,58 @@ describe('Topic subscription persistence', () => {
   });
 });
 
+describe('Assigning the sequence number to a published message', () => {
+  test('does not touch the store when the message had no temporary number', () => {
+    const db = {
+      remMessages: jest.fn(),
+      addMessage: jest.fn()
+    };
+    const topic = new Topic('grpTest');
+    topic._tinode = {
+      _db: db,
+      isMe: () => false
+    };
+    // A message published with publishMessage: in the cache, no number yet.
+    const pub = {
+      topic: 'grpTest',
+      from: 'usrMe',
+      content: 'hello'
+    };
+    topic._messages.put(pub);
+
+    topic.swapMessageId(pub, 42);
+
+    // remMessages(topic, undefined) deletes every message of the topic.
+    expect(db.remMessages).not.toHaveBeenCalled();
+    expect(db.addMessage).toHaveBeenCalledWith(pub);
+    expect(pub.seq).toBe(42);
+  });
+
+  test('replaces the queued copy when the message had a temporary number', () => {
+    const db = {
+      remMessages: jest.fn(),
+      addMessage: jest.fn()
+    };
+    const topic = new Topic('grpTest');
+    topic._tinode = {
+      _db: db,
+      isMe: () => false
+    };
+    const pub = {
+      topic: 'grpTest',
+      seq: -1,
+      from: 'usrMe',
+      content: 'hello'
+    };
+    topic._messages.put(pub);
+
+    topic.swapMessageId(pub, 42);
+
+    expect(db.remMessages).toHaveBeenCalledWith('grpTest', -1);
+    expect(pub.seq).toBe(42);
+  });
+});
+
 describe('History the server no longer has', () => {
   let topic;
   let db;
@@ -90,6 +142,27 @@ describe('History the server no longer has', () => {
       low: 3,
       hi: 5
     }]);
+  });
+
+  test('the copies this device has are kept, in a gap and at the edge of a range', () => {
+    // The client has 1, 2, 3 and 5: 3 sits inside the missing range.
+    topic._messages.put({ seq: 3 });
+    db.remMessages.mockResolvedValue(undefined);
+
+    topic.markUnavailable([{ low: 3, hi: 5 }]);
+
+    // Nothing is deleted, here or in the store.
+    expect(db.remMessages).not.toHaveBeenCalled();
+    const seqs = [];
+    topic._messages.forEach(m => seqs.push(m.seq));
+    expect(seqs).toEqual([1, 2, 3, 5]);
+    expect(topic.msgHasMoreMessages(1, 6, true)).toEqual([]);
+  });
+
+  test('a range that covers only part of a gap leaves the rest as a gap', () => {
+    // Missing: 4 only (range [4,5)); 3 is still worth asking for.
+    topic.markUnavailable([{ low: 4, hi: 5 }]);
+    expect(topic.msgHasMoreMessages(1, 6, true)).toEqual([{ low: 3, hi: 4 }]);
   });
 
   test('a single missing sequence is a one-message range', () => {

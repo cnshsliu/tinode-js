@@ -100,6 +100,10 @@ export default class Topic {
     this._messages = new CBuffer((a, b) => {
       return a.seq - b.seq;
     }, true);
+    // Sequence ranges the server no longer has: it deleted them after every
+    // member acknowledged them, or they expired (iTango). The copies on this
+    // device are kept; the ranges only stop looking like gaps to fetch.
+    this._unavailable = [];
     // Boolean, true if the topic is currently live
     this._attached = false;
     // Timestap of the most recently updated subscription.
@@ -1433,7 +1437,41 @@ export default class Topic {
         gaps.push(gap);
       }
     }
-    return gaps;
+    // A gap inside a range the server no longer has cannot be fetched: drop it.
+    return this._unavailable.length ? this.#cutUnavailable(gaps) : gaps;
+  }
+
+  // Removes the unavailable ranges from the gaps; returns what is left.
+  #cutUnavailable(gaps) {
+    const out = [];
+    gaps.forEach(gap => {
+      const pieces = [{ low: gap.low, hi: gap.hi }];
+      this._unavailable.forEach(r => {
+        for (let i = 0; i < pieces.length; i++) {
+          const p = pieces[i];
+          if (r.hi <= p.low || r.low >= p.hi) {
+            continue; // disjoint
+          }
+          if (r.low <= p.low && r.hi >= p.hi) {
+            pieces.splice(i--, 1); // the whole piece is unavailable
+          } else if (r.low <= p.low) {
+            p.low = r.hi; // cut the beginning
+          } else if (r.hi >= p.hi) {
+            p.hi = r.low; // cut the end
+          } else {
+            // the range is inside the piece: two pieces remain.
+            pieces.splice(i, 1, { low: p.low, hi: r.low }, { low: r.hi, hi: p.hi });
+            i++;
+          }
+        }
+      });
+      pieces.forEach(p => {
+        if (p.hi > p.low) {
+          out.push(p);
+        }
+      });
+    });
+    return out;
   }
   /**
    * Check if the given seq Id is id of the most recent message.
@@ -1501,7 +1539,12 @@ export default class Topic {
     if (0 <= idx && idx < numMessages) {
       // Remove message with the old seq ID.
       this._messages.delAt(idx);
-      this._tinode._db.remMessages(this.name, pub.seq);
+      // Only a queued message (publishDraft) has a temporary sequence number
+      // and a copy in the store. A published one has none yet, and
+      // remMessages(topic, undefined) would delete every stored message.
+      if (Number.isFinite(pub.seq)) {
+        this._tinode._db.remMessages(this.name, pub.seq);
+      }
       // Add message with the new seq ID.
       pub.seq = newSeqId;
       this._messages.put(pub);
@@ -2072,10 +2115,21 @@ export default class Topic {
   markUnavailable(ranges) {
     // A range without a usable low end would be an invalid storage key.
     ranges = (ranges || []).filter(r => r && Number.isFinite(r.low));
-    this._processDelMessages(this.clear || 0, ranges.map(r => ({
+    if (ranges.length == 0) {
+      return;
+    }
+    // Only the knowledge is recorded. The messages this device has in these
+    // ranges are kept (PRD D6: the history lives on the device), unlike a
+    // {pres del}, which reports a deletion by this same user elsewhere.
+    ranges.forEach(r => this.#addUnavailable(r.low, r.hi || (r.low + 1)));
+    this._tinode._db.addDelLog(this.name, this.clear || 0, ranges.map(r => ({
       low: r.low,
       hi: r.hi || (r.low + 1)
     })));
+  }
+
+  #addUnavailable(low, hi) {
+    this._unavailable.push({ low, hi });
   }
 
   // Topic is informed that the entire response to {get what=data} has been received.
@@ -2156,6 +2210,14 @@ export default class Topic {
       .then(_ => db.readDelLog(this.name, query))
       .then(dellog => {
         return dellog.forEach(rec => {
+          this.#addUnavailable(rec.low, rec.hi);
+          // A marker stands in for messages that are not here. Where this
+          // device kept its copy, the message stays.
+          const at = this._messages.find({ seq: rec.low }, true);
+          const mine = this._messages.getAt(at);
+          if (mine && mine.seq === rec.low && !mine._deleted) {
+            return;
+          }
           this._messages.put({
             seq: rec.low,
             low: rec.low,
