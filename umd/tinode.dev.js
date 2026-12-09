@@ -4617,6 +4617,7 @@ class Topic {
     this._messages = new _cbuffer_js__WEBPACK_IMPORTED_MODULE_1__["default"]((a, b) => {
       return a.seq - b.seq;
     }, true);
+    this._unavailable = [];
     this._attached = false;
     this._lastSubsUpdate = new Date(0);
     this._new = true;
@@ -5338,7 +5339,46 @@ class Topic {
         gaps.push(gap);
       }
     }
-    return gaps;
+    return this._unavailable.length ? this.#cutUnavailable(gaps) : gaps;
+  }
+  #cutUnavailable(gaps) {
+    const out = [];
+    gaps.forEach(gap => {
+      const pieces = [{
+        low: gap.low,
+        hi: gap.hi
+      }];
+      this._unavailable.forEach(r => {
+        for (let i = 0; i < pieces.length; i++) {
+          const p = pieces[i];
+          if (r.hi <= p.low || r.low >= p.hi) {
+            continue;
+          }
+          if (r.low <= p.low && r.hi >= p.hi) {
+            pieces.splice(i--, 1);
+          } else if (r.low <= p.low) {
+            p.low = r.hi;
+          } else if (r.hi >= p.hi) {
+            p.hi = r.low;
+          } else {
+            pieces.splice(i, 1, {
+              low: p.low,
+              hi: r.low
+            }, {
+              low: r.hi,
+              hi: p.hi
+            });
+            i++;
+          }
+        }
+      });
+      pieces.forEach(p => {
+        if (p.hi > p.low) {
+          out.push(p);
+        }
+      });
+    });
+    return out;
   }
   isNewMessage(seqId) {
     return this._maxSeq <= seqId;
@@ -5371,7 +5411,9 @@ class Topic {
     const numMessages = this._messages.length();
     if (0 <= idx && idx < numMessages) {
       this._messages.delAt(idx);
-      this._tinode._db.remMessages(this.name, pub.seq);
+      if (Number.isFinite(pub.seq)) {
+        this._tinode._db.remMessages(this.name, pub.seq);
+      }
       pub.seq = newSeqId;
       this._messages.put(pub);
       this._tinode._db.addMessage(pub);
@@ -5755,10 +5797,20 @@ class Topic {
   }
   markUnavailable(ranges) {
     ranges = (ranges || []).filter(r => r && Number.isFinite(r.low));
-    this._processDelMessages(this.clear || 0, ranges.map(r => ({
+    if (ranges.length == 0) {
+      return;
+    }
+    ranges.forEach(r => this.#addUnavailable(r.low, r.hi || r.low + 1));
+    this._tinode._db.addDelLog(this.name, this.clear || 0, ranges.map(r => ({
       low: r.low,
       hi: r.hi || r.low + 1
     })));
+  }
+  #addUnavailable(low, hi) {
+    this._unavailable.push({
+      low,
+      hi
+    });
   }
   _allMessagesReceived(count) {
     if (this.onAllMessagesReceived) {
@@ -5819,6 +5871,14 @@ class Topic {
       count = msgs.length;
     }).then(_ => db.readDelLog(this.name, query)).then(dellog => {
       return dellog.forEach(rec => {
+        this.#addUnavailable(rec.low, rec.hi);
+        const at = this._messages.find({
+          seq: rec.low
+        }, true);
+        const mine = this._messages.getAt(at);
+        if (mine && mine.seq === rec.low && !mine._deleted) {
+          return;
+        }
         this._messages.put({
           seq: rec.low,
           low: rec.low,
