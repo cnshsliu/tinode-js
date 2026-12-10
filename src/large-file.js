@@ -111,9 +111,10 @@ export default class LargeFileHelper {
         };
       }
 
-      if (this.status >= 200 && this.status < 300) {
+      const url = pkt.ctrl && pkt.ctrl.params ? pkt.ctrl.params.url : null;
+      if (this.status >= 200 && this.status < 300 && url) {
         if (toResolve) {
-          toResolve(pkt.ctrl.params.url);
+          toResolve(url);
         }
         if (onSuccess) {
           onSuccess(pkt.ctrl);
@@ -126,7 +127,16 @@ export default class LargeFileHelper {
           onFailure(pkt.ctrl);
         }
       } else {
+        // Neither a success nor a server error: a redirect, an empty reply, a
+        // success without a file URL. Reject: a promise left pending hangs the
+        // caller forever, and the server has already stored the file anyway.
         instance._tinode.logger("ERROR: Unexpected server response status", this.status, this.response);
+        if (toReject) {
+          toReject(new CommError(this.status ? "Unexpected server response" : "No response from the server", this.status || 500));
+        }
+        if (onFailure) {
+          onFailure(null);
+        }
       }
     };
 
@@ -271,6 +281,9 @@ export default class LargeFileHelper {
           }
         };
         reader.readAsText(this.response);
+      } else if (this.status < 400 && toReject) {
+        // Same as on upload: an unexpected status must settle the promise.
+        toReject(new CommError(this.status ? "Unexpected server response" : "No response from the server", this.status || 500));
       }
     };
 

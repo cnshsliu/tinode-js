@@ -504,6 +504,8 @@ export class Tinode {
           'reject': reject,
           'ts': new Date()
         };
+        // Whatever happens to the connection, this promise must settle.
+        this.#startPromiseExpiry();
       });
     }
     return promise;
@@ -614,7 +616,10 @@ export class Tinode {
                 const topic = this.#cacheGet('topic', pkt.ctrl.topic);
                 if (topic) {
                   // The server sends its ranges as {Low, Hi}.
-                  topic.markUnavailable(pkt.ctrl.params.missing.map(r => ({ low: r.Low, hi: r.Hi })));
+                  topic.markUnavailable(pkt.ctrl.params.missing.map(r => ({
+                    low: r.Low,
+                    hi: r.Hi
+                  })));
                 }
               }
             } else if (pkt.ctrl.params.what == 'sub') {
@@ -689,25 +694,39 @@ export class Tinode {
     }
   }
 
-  // Connection open, ready to start sending.
-  #connectionOpen() {
-    if (!this._expirePromises) {
-      // Reject promises which have not been resolved for too long.
-      this._expirePromises = setInterval(_ => {
-        const err = new CommError("timeout", 504);
-        const expires = new Date(new Date().getTime() - Const.EXPIRE_PROMISES_TIMEOUT);
-        for (let id in this._pendingPromises) {
-          let callbacks = this._pendingPromises[id];
-          if (callbacks && callbacks.ts < expires) {
-            this.logger("Promise expired", id);
-            delete this._pendingPromises[id];
-            if (callbacks.reject) {
-              callbacks.reject(err);
-            }
+  // Reject promises which have not been resolved for too long.
+  // Started when the connection opens and, again, whenever a promise is created: a
+  // request must never stay pending forever because the connection bookkeeping missed
+  // a disconnect or an open.
+  #startPromiseExpiry() {
+    if (this._expirePromises) {
+      return;
+    }
+    this._expirePromises = setInterval(_ => {
+      const err = new CommError("timeout", 504);
+      const expires = new Date(new Date().getTime() - Const.EXPIRE_PROMISES_TIMEOUT);
+      for (let id in this._pendingPromises) {
+        let callbacks = this._pendingPromises[id];
+        if (callbacks && callbacks.ts < expires) {
+          this.logger("Promise expired", id);
+          delete this._pendingPromises[id];
+          if (callbacks.reject) {
+            callbacks.reject(err);
           }
         }
-      }, Const.EXPIRE_PROMISES_PERIOD);
-    }
+      }
+      // Nothing is pending and there is no connection to wait on: stop the timer,
+      // it starts again with the next promise.
+      if (!this.isConnected() && Object.keys(this._pendingPromises).length == 0) {
+        clearInterval(this._expirePromises);
+        this._expirePromises = null;
+      }
+    }, Const.EXPIRE_PROMISES_PERIOD);
+  }
+
+  // Connection open, ready to start sending.
+  #connectionOpen() {
+    this.#startPromiseExpiry();
     this.hello();
   }
 

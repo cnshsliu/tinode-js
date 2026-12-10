@@ -3410,9 +3410,10 @@ class LargeFileHelper {
           }
         };
       }
-      if (this.status >= 200 && this.status < 300) {
+      const url = pkt.ctrl && pkt.ctrl.params ? pkt.ctrl.params.url : null;
+      if (this.status >= 200 && this.status < 300 && url) {
         if (toResolve) {
-          toResolve(pkt.ctrl.params.url);
+          toResolve(url);
         }
         if (onSuccess) {
           onSuccess(pkt.ctrl);
@@ -3426,6 +3427,12 @@ class LargeFileHelper {
         }
       } else {
         instance._tinode.logger("ERROR: Unexpected server response status", this.status, this.response);
+        if (toReject) {
+          toReject(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"](this.status ? "Unexpected server response" : "No response from the server", this.status || 500));
+        }
+        if (onFailure) {
+          onFailure(null);
+        }
       }
     };
     xhr.onerror = function (e) {
@@ -3525,6 +3532,8 @@ class LargeFileHelper {
           }
         };
         reader.readAsText(this.response);
+      } else if (this.status < 400 && toReject) {
+        toReject(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"](this.status ? "Unexpected server response" : "No response from the server", this.status || 500));
       }
     };
     xhr.onerror = function (e) {
@@ -6610,6 +6619,7 @@ class Tinode {
           'reject': reject,
           'ts': new Date()
         };
+        this.#startPromiseExpiry();
       });
     }
     return promise;
@@ -6750,23 +6760,31 @@ class Tinode {
       }
     }
   }
-  #connectionOpen() {
-    if (!this._expirePromises) {
-      this._expirePromises = setInterval(_ => {
-        const err = new _comm_error_js__WEBPACK_IMPORTED_MODULE_2__["default"]("timeout", 504);
-        const expires = new Date(new Date().getTime() - _config_js__WEBPACK_IMPORTED_MODULE_1__.EXPIRE_PROMISES_TIMEOUT);
-        for (let id in this._pendingPromises) {
-          let callbacks = this._pendingPromises[id];
-          if (callbacks && callbacks.ts < expires) {
-            this.logger("Promise expired", id);
-            delete this._pendingPromises[id];
-            if (callbacks.reject) {
-              callbacks.reject(err);
-            }
+  #startPromiseExpiry() {
+    if (this._expirePromises) {
+      return;
+    }
+    this._expirePromises = setInterval(_ => {
+      const err = new _comm_error_js__WEBPACK_IMPORTED_MODULE_2__["default"]("timeout", 504);
+      const expires = new Date(new Date().getTime() - _config_js__WEBPACK_IMPORTED_MODULE_1__.EXPIRE_PROMISES_TIMEOUT);
+      for (let id in this._pendingPromises) {
+        let callbacks = this._pendingPromises[id];
+        if (callbacks && callbacks.ts < expires) {
+          this.logger("Promise expired", id);
+          delete this._pendingPromises[id];
+          if (callbacks.reject) {
+            callbacks.reject(err);
           }
         }
-      }, _config_js__WEBPACK_IMPORTED_MODULE_1__.EXPIRE_PROMISES_PERIOD);
-    }
+      }
+      if (!this.isConnected() && Object.keys(this._pendingPromises).length == 0) {
+        clearInterval(this._expirePromises);
+        this._expirePromises = null;
+      }
+    }, _config_js__WEBPACK_IMPORTED_MODULE_1__.EXPIRE_PROMISES_PERIOD);
+  }
+  #connectionOpen() {
+    this.#startPromiseExpiry();
     this.hello();
   }
   #disconnected(err, code) {

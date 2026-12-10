@@ -488,3 +488,67 @@ describe('Tinode - Static Methods', () => {
     });
   });
 });
+
+describe('Tinode - Pending requests', () => {
+  const makeTinode = connected => {
+    const tinode = new Tinode({
+      appName: 'test',
+      host: 'localhost',
+      apiKey: 'test-key',
+      persist: false
+    });
+    // A connection which takes packets and never answers them.
+    tinode._connection = {
+      sendText: () => {},
+      isConnected: () => connected
+    };
+    return tinode;
+  };
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  test('a request with no reply is rejected instead of staying pending', async () => {
+    const tinode = makeTinode(true);
+    const settled = tinode.publishMessage({
+      id: '4242',
+      topic: 'usrTest',
+      content: 'hello'
+    }).then(() => 'resolved', err => err);
+
+    jest.advanceTimersByTime(Const.EXPIRE_PROMISES_TIMEOUT + 2 * Const.EXPIRE_PROMISES_PERIOD);
+    const err = await settled;
+
+    expect(err).toBeInstanceOf(Error);
+    expect(err.code).toBe(504);
+  });
+
+  test('a request settles even if the connection never reported being open', async () => {
+    // No #connectionOpen() ever ran on this instance: the expiry timer must still
+    // be started by the request itself.
+    const tinode = makeTinode(true);
+    const settled = tinode.publishMessage({
+      id: '4343',
+      topic: 'usrTest',
+      content: 'hello'
+    }).then(() => 'resolved', err => err);
+
+    jest.advanceTimersByTime(Const.EXPIRE_PROMISES_TIMEOUT + 2 * Const.EXPIRE_PROMISES_PERIOD);
+    expect((await settled).code).toBe(504);
+  });
+
+  test('the expiry timer stops when the connection is gone and nothing is waiting', async () => {
+    const tinode = makeTinode(false);
+    const settled = tinode.publishMessage({
+      id: '4444',
+      topic: 'usrTest',
+      content: 'hello'
+    }).then(() => 'resolved', err => err);
+
+    jest.advanceTimersByTime(Const.EXPIRE_PROMISES_TIMEOUT + 2 * Const.EXPIRE_PROMISES_PERIOD);
+    await settled;
+
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+});
