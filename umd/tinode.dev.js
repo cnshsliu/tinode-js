@@ -4774,6 +4774,7 @@ class Topic {
       if (this.onData) {
         this.onData();
       }
+      throw err;
     });
   }
   publishDraft(pub, prom) {

@@ -146,10 +146,15 @@ describe('History the server no longer has', () => {
 
   test('the copies this device has are kept, in a gap and at the edge of a range', () => {
     // The client has 1, 2, 3 and 5: 3 sits inside the missing range.
-    topic._messages.put({ seq: 3 });
+    topic._messages.put({
+      seq: 3
+    });
     db.remMessages.mockResolvedValue(undefined);
 
-    topic.markUnavailable([{ low: 3, hi: 5 }]);
+    topic.markUnavailable([{
+      low: 3,
+      hi: 5
+    }]);
 
     // Nothing is deleted, here or in the store.
     expect(db.remMessages).not.toHaveBeenCalled();
@@ -161,8 +166,14 @@ describe('History the server no longer has', () => {
 
   test('a range that covers only part of a gap leaves the rest as a gap', () => {
     // Missing: 4 only (range [4,5)); 3 is still worth asking for.
-    topic.markUnavailable([{ low: 4, hi: 5 }]);
-    expect(topic.msgHasMoreMessages(1, 6, true)).toEqual([{ low: 3, hi: 4 }]);
+    topic.markUnavailable([{
+      low: 4,
+      hi: 5
+    }]);
+    expect(topic.msgHasMoreMessages(1, 6, true)).toEqual([{
+      low: 3,
+      hi: 4
+    }]);
   });
 
   test('a single missing sequence is a one-message range', () => {
@@ -177,5 +188,86 @@ describe('History the server no longer has', () => {
       low: 4,
       hi: 5
     }]);
+  });
+});
+
+describe('Reporting a publish the server refused', () => {
+  const makeTopic = (reply) => {
+    const topic = new Topic('grpTest');
+    let onData = 0;
+    topic._tinode = {
+      // Any store method the publish path happens to call.
+      _db: new Proxy({}, {
+        get: (target, key) => {
+          if (!(key in target)) target[key] = jest.fn();
+          return target[key];
+        }
+      }),
+      isMe: () => false,
+      logger: jest.fn(),
+      publishMessage: reply
+    };
+    topic._attached = true;
+    topic.onData = () => {
+      onData++;
+    };
+    return [topic, () => onData];
+  };
+
+  test('the caller learns that the message was not accepted', async () => {
+    const failure = Object.assign(new Error('permission denied (403)'), {
+      code: 403
+    });
+    const [topic] = makeTopic(() => Promise.reject(failure));
+
+    const settled = await topic.publishMessage({
+        id: '1',
+        content: 'hi'
+      })
+      .then(() => null, err => err);
+
+    expect(settled).toBe(failure);
+  });
+
+  test('the message stays in the store marked as failed', async () => {
+    const failure = Object.assign(new Error('no connection (503)'), {
+      code: 503
+    });
+    const [topic, dataCount] = makeTopic(() => Promise.reject(failure));
+    const pub = {
+      id: '1',
+      content: 'hi'
+    };
+
+    await topic.publishMessage(pub).catch(() => {});
+
+    expect(pub._sending).toBe(false);
+    expect(pub._failed).toBe(true);
+    expect(topic._messages.find(pub)).toBeGreaterThanOrEqual(0);
+    expect(dataCount()).toBe(1);
+  });
+
+  test('a successful publish still resolves with the reply', async () => {
+    const ctrl = {
+      code: 201,
+      ts: new Date(),
+      params: {
+        seq: 42
+      }
+    };
+    const [topic] = makeTopic(() => Promise.resolve(ctrl));
+    // Routing the accepted message into the UI is covered by other tests; here
+    // only the contract of the returned promise matters.
+    topic._maybeUpdateMessageVersionsCache = jest.fn();
+    topic._routeData = jest.fn();
+    const pub = {
+      id: '1',
+      content: 'hi',
+      seq: 1
+    };
+
+    await expect(topic.publishMessage(pub)).resolves.toBe(ctrl);
+    expect(pub.seq).toBe(42);
+    expect(pub._failed).toBeFalsy();
   });
 });

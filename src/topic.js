@@ -346,7 +346,9 @@ export default class Topic {
    *
    * @param {Object} pub - {data} object to publish. Must be created by {@link Tinode.Topic#createMessage}
    *
-   * @returns {Promise} Promise to be resolved/rejected when the server responds to the request.
+   * @returns {Promise} Promise resolved with the server's {ctrl} or rejected with the
+   * reason the message was not accepted. A rejected publish leaves the message in the
+   * local store marked as failed (`_failed`).
    */
   publishMessage(pub) {
     if (!this._attached) {
@@ -396,6 +398,9 @@ export default class Topic {
       if (this.onData) {
         this.onData();
       }
+      // The local state says "failed", but the caller is the one which has to
+      // show or retry the message: let the rejection through.
+      throw err;
     });
   }
 
