@@ -3347,6 +3347,12 @@ __webpack_require__.r(__webpack_exports__);
 
 
 let XHRProvider;
+class DirectUnavailable extends Error {
+  constructor(reason) {
+    super(reason);
+    this.name = 'DirectUnavailable';
+  }
+}
 function addURLParam(relUrl, key, value) {
   const url = new URL(relUrl, window.location.origin);
   url.searchParams.append(key, value);
@@ -3360,7 +3366,7 @@ class LargeFileHelper {
     this._authToken = tinode.getAuthToken();
     this.xhr = [];
   }
-  uploadWithBaseUrl(baseUrl, data, avatarFor, onProgress, onSuccess, onFailure) {
+  #endpoint(baseUrl) {
     let url = `/v${this._version}/file/u/`;
     if (baseUrl) {
       let base = baseUrl;
@@ -3373,6 +3379,124 @@ class LargeFileHelper {
         throw new Error(`Invalid base URL '${baseUrl}'`);
       }
     }
+    return url;
+  }
+  #ask(method, url, query) {
+    const xhr = new XHRProvider();
+    this.xhr.push(xhr);
+    let target = url;
+    if (query) {
+      for (const [key, value] of query) {
+        target += (target.includes('?') ? '&' : '?') + encodeURIComponent(key) + '=' + encodeURIComponent(value);
+      }
+    }
+    return new Promise((resolve, reject) => {
+      xhr.open(method, target, true);
+      xhr.setRequestHeader('X-Tinode-APIKey', this._apiKey);
+      if (this._authToken) {
+        xhr.setRequestHeader('X-Tinode-Auth', `Token ${this._authToken.token}`);
+      }
+      xhr.onload = () => {
+        let ctrl = null;
+        try {
+          ctrl = JSON.parse(xhr.responseText, _utils_js__WEBPACK_IMPORTED_MODULE_1__.jsonParseHelper).ctrl;
+        } catch (err) {}
+        resolve({
+          status: xhr.status,
+          ctrl: ctrl || null
+        });
+      };
+      xhr.onerror = () => reject(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"]('No response from the server', xhr.status || 503));
+      xhr.onabort = () => reject(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"]('upload cancelled by user', 418));
+      xhr.send(null);
+    });
+  }
+  #put(location, data, onProgress) {
+    const instance = this;
+    const xhr = new XHRProvider();
+    this.xhr.push(xhr);
+    return new Promise((resolve, reject) => {
+      xhr.upload.onprogress = e => {
+        if (e.lengthComputable) {
+          const ratio = e.loaded / e.total;
+          if (onProgress) {
+            onProgress(ratio);
+          }
+          if (instance.onProgress) {
+            instance.onProgress(ratio);
+          }
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve();
+        } else {
+          reject(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"]('the storage refused the content', xhr.status || 500));
+        }
+      };
+      xhr.onerror = () => reject(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"]('the upload failed', xhr.status || 503));
+      xhr.onabort = () => reject(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"]('upload cancelled by user', 418));
+      xhr.open(location.method || 'PUT', location.url, true);
+      for (const name of Object.keys(location.headers || {})) {
+        if (name.toLowerCase() === 'content-length') {
+          continue;
+        }
+        try {
+          xhr.setRequestHeader(name, location.headers[name]);
+        } catch (err) {
+          instance._tinode.logger("WARNING: unable to set a signed header", name);
+        }
+      }
+      xhr.send(data);
+    });
+  }
+  async #uploadDirect(url, data, avatarFor, onProgress) {
+    const size = data && data.size;
+    if (typeof size !== 'number' || size <= 0) {
+      throw new DirectUnavailable('the content has no size to declare');
+    }
+    const mime = data && data.type || 'application/octet-stream';
+    const query = [['mode', 'direct'], ['size', String(size)], ['mime', mime], ['id', this._tinode.getNextUniqueId()]];
+    if (avatarFor) {
+      query.push(['topic', avatarFor]);
+    }
+    const answer = await this.#ask('POST', url, query).catch(() => null);
+    const ctrl = answer && answer.ctrl;
+    const location = ctrl && ctrl.code >= 200 && ctrl.code < 300 ? ctrl.params : null;
+    if (!location || !location.url || !location.fid || location.method !== 'PUT') {
+      throw new DirectUnavailable(ctrl ? `${ctrl.code} ${ctrl.text}` : 'no answer');
+    }
+    await this.#put(location, data, onProgress);
+    const done = await this.#ask('POST', url, [['mode', 'complete'], ['fid', location.fid], ['id', this._tinode.getNextUniqueId()]]);
+    if (!done.ctrl || done.ctrl.code < 200 || done.ctrl.code >= 300 || !done.ctrl.params || !done.ctrl.params.url) {
+      throw new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"](done.ctrl && done.ctrl.text ? done.ctrl.text : 'the upload could not be finalized', done.ctrl && done.ctrl.code ? done.ctrl.code : 500);
+    }
+    return done.ctrl;
+  }
+  uploadWithBaseUrl(baseUrl, data, avatarFor, onProgress, onSuccess, onFailure) {
+    const url = this.#endpoint(baseUrl);
+    const attempt = this.#uploadDirect(url, data, avatarFor, onProgress).catch(reason => {
+      if (reason instanceof DirectUnavailable) {
+        return this.#uploadProxied(url, data, avatarFor, onProgress);
+      }
+      throw reason;
+    });
+    return attempt.then(ctrl => {
+      if (onSuccess) {
+        onSuccess(ctrl);
+      }
+      return ctrl.params.url;
+    }, err => {
+      if (onFailure) {
+        onFailure(err && err.code ? {
+          code: err.code,
+          text: err.message
+        } : null);
+      }
+      throw err;
+    });
+  }
+  #uploadProxied(url, data, avatarFor, onProgress) {
     const instance = this;
     const xhr = new XHRProvider();
     this.xhr.push(xhr);
@@ -3381,93 +3505,59 @@ class LargeFileHelper {
     if (this._authToken) {
       xhr.setRequestHeader('X-Tinode-Auth', `Token ${this._authToken.token}`);
     }
-    let toResolve = null;
-    let toReject = null;
-    const result = new Promise((resolve, reject) => {
-      toResolve = resolve;
-      toReject = reject;
-    });
-    xhr.upload.onprogress = e => {
-      if (e.lengthComputable) {
-        if (onProgress) {
-          onProgress(e.loaded / e.total);
-        }
-        if (this.onProgress) {
-          this.onProgress(e.loaded / e.total);
-        }
-      }
-    };
-    xhr.onload = function () {
-      let pkt;
-      try {
-        pkt = JSON.parse(this.response, _utils_js__WEBPACK_IMPORTED_MODULE_1__.jsonParseHelper);
-      } catch (err) {
-        instance._tinode.logger("ERROR: Invalid server response in LargeFileHelper", this.response);
-        pkt = {
-          ctrl: {
-            code: this.status,
-            text: this.statusText
+    return new Promise((resolve, reject) => {
+      xhr.upload.onprogress = e => {
+        if (e.lengthComputable) {
+          const ratio = e.loaded / e.total;
+          if (onProgress) {
+            onProgress(ratio);
           }
-        };
-      }
-      const url = pkt.ctrl && pkt.ctrl.params ? pkt.ctrl.params.url : null;
-      if (this.status >= 200 && this.status < 300 && url) {
-        if (toResolve) {
-          toResolve(url);
+          if (this.onProgress) {
+            this.onProgress(ratio);
+          }
         }
-        if (onSuccess) {
-          onSuccess(pkt.ctrl);
+      };
+      xhr.onload = function () {
+        let pkt;
+        try {
+          pkt = JSON.parse(this.response, _utils_js__WEBPACK_IMPORTED_MODULE_1__.jsonParseHelper);
+        } catch (err) {
+          instance._tinode.logger("ERROR: Invalid server response in LargeFileHelper", this.response);
+          pkt = {
+            ctrl: {
+              code: this.status,
+              text: this.statusText
+            }
+          };
         }
-      } else if (this.status >= 400) {
-        if (toReject) {
-          toReject(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"](pkt.ctrl.text, pkt.ctrl.code));
+        const url = pkt.ctrl && pkt.ctrl.params ? pkt.ctrl.params.url : null;
+        if (this.status >= 200 && this.status < 300 && url) {
+          resolve(pkt.ctrl);
+        } else if (this.status >= 400) {
+          reject(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"](pkt.ctrl.text, pkt.ctrl.code));
+        } else {
+          instance._tinode.logger("ERROR: Unexpected server response status", this.status, this.response);
+          reject(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"](this.status ? "Unexpected server response" : "No response from the server", this.status || 500));
         }
-        if (onFailure) {
-          onFailure(pkt.ctrl);
+      };
+      xhr.onerror = function (e) {
+        reject(e || new Error("failed"));
+      };
+      xhr.onabort = function (e) {
+        reject(new Error("upload cancelled by user"));
+      };
+      try {
+        const form = new FormData();
+        form.append('file', data);
+        form.set('id', this._tinode.getNextUniqueId());
+        if (avatarFor) {
+          form.set('topic', avatarFor);
         }
-      } else {
-        instance._tinode.logger("ERROR: Unexpected server response status", this.status, this.response);
-        if (toReject) {
-          toReject(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"](this.status ? "Unexpected server response" : "No response from the server", this.status || 500));
-        }
-        if (onFailure) {
-          onFailure(null);
-        }
+        xhr.send(form);
+      } catch (err) {
+        reject(err);
       }
-    };
-    xhr.onerror = function (e) {
-      if (toReject) {
-        toReject(e || new Error("failed"));
-      }
-      if (onFailure) {
-        onFailure(null);
-      }
-    };
-    xhr.onabort = function (e) {
-      if (toReject) {
-        toReject(new Error("upload cancelled by user"));
-      }
-      if (onFailure) {
-        onFailure(null);
-      }
-    };
-    try {
-      const form = new FormData();
-      form.append('file', data);
-      form.set('id', this._tinode.getNextUniqueId());
-      if (avatarFor) {
-        form.set('topic', avatarFor);
-      }
-      xhr.send(form);
-    } catch (err) {
-      if (toReject) {
-        toReject(err);
-      }
-      if (onFailure) {
-        onFailure(null);
-      }
-    }
-    return result;
+    });
   }
   upload(data, avatarFor, onProgress, onSuccess, onFailure) {
     const baseUrl = (this._tinode._secure ? 'https://' : 'http://') + this._tinode._host;

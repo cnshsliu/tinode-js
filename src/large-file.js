@@ -13,6 +13,18 @@ import {
 
 let XHRProvider;
 
+/**
+ * Thrown when a direct upload is not on the table — an older server which does not
+ * know the mode, a server whose storage is this host's file system, or a blob with no
+ * size to declare. The caller falls back to sending the content to the server.
+ */
+class DirectUnavailable extends Error {
+  constructor(reason) {
+    super(reason);
+    this.name = 'DirectUnavailable';
+  }
+}
+
 function addURLParam(relUrl, key, value) {
   const url = new URL(relUrl, window.location.origin);
   url.searchParams.append(key, value);
@@ -39,6 +51,155 @@ export default class LargeFileHelper {
     this.xhr = [];
   }
 
+  /** The base of the upload endpoint: <baseUrl>/v<N>/file/u/. */
+  #endpoint(baseUrl) {
+    let url = `/v${this._version}/file/u/`;
+    if (baseUrl) {
+      let base = baseUrl;
+      if (base.endsWith('/')) {
+        // Removing trailing slash.
+        base = base.slice(0, -1);
+      }
+      if (base.startsWith('http://') || base.startsWith('https://')) {
+        url = base + url;
+      } else {
+        throw new Error(`Invalid base URL '${baseUrl}'`);
+      }
+    }
+    return url;
+  }
+
+  /**
+   * One request to the chat server, answered with a {ctrl}. Resolves for any HTTP
+   * answer, including an error, so the caller can decide what an unexpected reply
+   * means; rejects only when nothing answered at all.
+   */
+  #ask(method, url, query) {
+    const xhr = new XHRProvider();
+    this.xhr.push(xhr);
+
+    let target = url;
+    if (query) {
+      for (const [key, value] of query) {
+        target += (target.includes('?') ? '&' : '?') + encodeURIComponent(key) + '=' + encodeURIComponent(value);
+      }
+    }
+
+    return new Promise((resolve, reject) => {
+      xhr.open(method, target, true);
+      xhr.setRequestHeader('X-Tinode-APIKey', this._apiKey);
+      if (this._authToken) {
+        xhr.setRequestHeader('X-Tinode-Auth', `Token ${this._authToken.token}`);
+      }
+      xhr.onload = () => {
+        let ctrl = null;
+        try {
+          ctrl = JSON.parse(xhr.responseText, jsonParseHelper).ctrl;
+        } catch (err) {
+          // An answer which is not a control message: treated as no answer below.
+        }
+        resolve({ status: xhr.status, ctrl: ctrl || null });
+      };
+      xhr.onerror = () => reject(new CommError('No response from the server', xhr.status || 503));
+      xhr.onabort = () => reject(new CommError('upload cancelled by user', 418));
+      xhr.send(null);
+    });
+  }
+
+  /** Send the content to the address the server signed. */
+  #put(location, data, onProgress) {
+    const instance = this;
+    const xhr = new XHRProvider();
+    this.xhr.push(xhr);
+
+    return new Promise((resolve, reject) => {
+      xhr.upload.onprogress = e => {
+        if (e.lengthComputable) {
+          const ratio = e.loaded / e.total;
+          if (onProgress) {
+            onProgress(ratio);
+          }
+          if (instance.onProgress) {
+            instance.onProgress(ratio);
+          }
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve();
+        } else {
+          // The content is at the storage or it is not; asking the server to take it
+          // as well would store it twice.
+          reject(new CommError('the storage refused the content', xhr.status || 500));
+        }
+      };
+      xhr.onerror = () => reject(new CommError('the upload failed', xhr.status || 503));
+      xhr.onabort = () => reject(new CommError('upload cancelled by user', 418));
+
+      xhr.open(location.method || 'PUT', location.url, true);
+      for (const name of Object.keys(location.headers || {})) {
+        // Content-Length is a forbidden header name in a browser: it takes the length
+        // from the body, which is the length the address was signed for.
+        if (name.toLowerCase() === 'content-length') {
+          continue;
+        }
+        try {
+          xhr.setRequestHeader(name, location.headers[name]);
+        } catch (err) {
+          // A header the transport refuses to set: the storage rejects the upload and
+          // the caller sees the failure.
+          instance._tinode.logger("WARNING: unable to set a signed header", name);
+        }
+      }
+      xhr.send(data);
+    });
+  }
+
+  /**
+   * Upload to the storage the server names, so the content never crosses the server
+   * (PRD R-M2). Throws DirectUnavailable when the option is not on the table.
+   */
+  async #uploadDirect(url, data, avatarFor, onProgress) {
+    const size = data && data.size;
+    if (typeof size !== 'number' || size <= 0) {
+      throw new DirectUnavailable('the content has no size to declare');
+    }
+    const mime = (data && data.type) || 'application/octet-stream';
+
+    const query = [
+      ['mode', 'direct'],
+      ['size', String(size)],
+      ['mime', mime],
+      ['id', this._tinode.getNextUniqueId()]
+    ];
+    if (avatarFor) {
+      query.push(['topic', avatarFor]);
+    }
+
+    const answer = await this.#ask('POST', url, query).catch(() => null);
+    const ctrl = answer && answer.ctrl;
+    const location = ctrl && ctrl.code >= 200 && ctrl.code < 300 ? ctrl.params : null;
+    if (!location || !location.url || !location.fid || location.method !== 'PUT') {
+      // The server does not know the mode, or its storage is this server's disk.
+      throw new DirectUnavailable(ctrl ? `${ctrl.code} ${ctrl.text}` : 'no answer');
+    }
+
+    await this.#put(location, data, onProgress);
+
+    const done = await this.#ask('POST', url, [
+      ['mode', 'complete'],
+      ['fid', location.fid],
+      ['id', this._tinode.getNextUniqueId()]
+    ]);
+    if (!done.ctrl || done.ctrl.code < 200 || done.ctrl.code >= 300 || !done.ctrl.params || !done.ctrl.params.url) {
+      throw new CommError(
+        done.ctrl && done.ctrl.text ? done.ctrl.text : 'the upload could not be finalized',
+        done.ctrl && done.ctrl.code ? done.ctrl.code : 500
+      );
+    }
+    return done.ctrl;
+  }
+
   /**
    * Start uploading the file to an endpoint at baseUrl.
    *
@@ -54,20 +215,33 @@ export default class LargeFileHelper {
    * @returns {Promise} resolved/rejected when the upload is completed/failed.
    */
   uploadWithBaseUrl(baseUrl, data, avatarFor, onProgress, onSuccess, onFailure) {
-    let url = `/v${this._version}/file/u/`;
-    if (baseUrl) {
-      let base = baseUrl;
-      if (base.endsWith('/')) {
-        // Removing trailing slash.
-        base = base.slice(0, -1);
-      }
-      if (base.startsWith('http://') || base.startsWith('https://')) {
-        url = base + url;
-      } else {
-        throw new Error(`Invalid base URL '${baseUrl}'`);
-      }
-    }
+    const url = this.#endpoint(baseUrl);
 
+    const attempt = this.#uploadDirect(url, data, avatarFor, onProgress).catch(reason => {
+      if (reason instanceof DirectUnavailable) {
+        return this.#uploadProxied(url, data, avatarFor, onProgress);
+      }
+      throw reason;
+    });
+
+    return attempt.then(
+      ctrl => {
+        if (onSuccess) {
+          onSuccess(ctrl);
+        }
+        return ctrl.params.url;
+      },
+      err => {
+        if (onFailure) {
+          onFailure(err && err.code ? { code: err.code, text: err.message } : null);
+        }
+        throw err;
+      }
+    );
+  }
+
+  /** Upload with the content in the request, as before direct addressing existed. */
+  #uploadProxied(url, data, avatarFor, onProgress) {
     const instance = this;
     const xhr = new XHRProvider();
     this.xhr.push(xhr);
@@ -78,104 +252,67 @@ export default class LargeFileHelper {
       xhr.setRequestHeader('X-Tinode-Auth', `Token ${this._authToken.token}`);
     }
 
-    let toResolve = null;
-    let toReject = null;
-
-    const result = new Promise((resolve, reject) => {
-      toResolve = resolve;
-      toReject = reject;
-    });
-
-    xhr.upload.onprogress = e => {
-      if (e.lengthComputable) {
-        if (onProgress) {
-          onProgress(e.loaded / e.total);
-        }
-        if (this.onProgress) {
-          this.onProgress(e.loaded / e.total);
-        }
-      }
-    };
-
-    xhr.onload = function() {
-      let pkt;
-      try {
-        pkt = JSON.parse(this.response, jsonParseHelper);
-      } catch (err) {
-        instance._tinode.logger("ERROR: Invalid server response in LargeFileHelper", this.response);
-        pkt = {
-          ctrl: {
-            code: this.status,
-            text: this.statusText
+    return new Promise((resolve, reject) => {
+      xhr.upload.onprogress = e => {
+        if (e.lengthComputable) {
+          const ratio = e.loaded / e.total;
+          if (onProgress) {
+            onProgress(ratio);
           }
-        };
-      }
+          if (this.onProgress) {
+            this.onProgress(ratio);
+          }
+        }
+      };
 
-      const url = pkt.ctrl && pkt.ctrl.params ? pkt.ctrl.params.url : null;
-      if (this.status >= 200 && this.status < 300 && url) {
-        if (toResolve) {
-          toResolve(url);
+      xhr.onload = function() {
+        let pkt;
+        try {
+          pkt = JSON.parse(this.response, jsonParseHelper);
+        } catch (err) {
+          instance._tinode.logger("ERROR: Invalid server response in LargeFileHelper", this.response);
+          pkt = {
+            ctrl: {
+              code: this.status,
+              text: this.statusText
+            }
+          };
         }
-        if (onSuccess) {
-          onSuccess(pkt.ctrl);
-        }
-      } else if (this.status >= 400) {
-        if (toReject) {
-          toReject(new CommError(pkt.ctrl.text, pkt.ctrl.code));
-        }
-        if (onFailure) {
-          onFailure(pkt.ctrl);
-        }
-      } else {
-        // Neither a success nor a server error: a redirect, an empty reply, a
-        // success without a file URL. Reject: a promise left pending hangs the
-        // caller forever, and the server has already stored the file anyway.
-        instance._tinode.logger("ERROR: Unexpected server response status", this.status, this.response);
-        if (toReject) {
-          toReject(new CommError(this.status ? "Unexpected server response" : "No response from the server", this.status || 500));
-        }
-        if (onFailure) {
-          onFailure(null);
-        }
-      }
-    };
 
-    xhr.onerror = function(e) {
-      if (toReject) {
-        toReject(e || new Error("failed"));
-      }
-      if (onFailure) {
-        onFailure(null);
-      }
-    };
+        const url = pkt.ctrl && pkt.ctrl.params ? pkt.ctrl.params.url : null;
+        if (this.status >= 200 && this.status < 300 && url) {
+          resolve(pkt.ctrl);
+        } else if (this.status >= 400) {
+          reject(new CommError(pkt.ctrl.text, pkt.ctrl.code));
+        } else {
+          // Neither a success nor a server error: a redirect, an empty reply, a
+          // success without a file URL. Reject: a promise left pending hangs the
+          // caller forever, and the server has already stored the file anyway.
+          instance._tinode.logger("ERROR: Unexpected server response status", this.status, this.response);
+          reject(new CommError(this.status ? "Unexpected server response" : "No response from the server", this.status || 500));
+        }
+      };
 
-    xhr.onabort = function(e) {
-      if (toReject) {
-        toReject(new Error("upload cancelled by user"));
-      }
-      if (onFailure) {
-        onFailure(null);
-      }
-    };
+      xhr.onerror = function(e) {
+        reject(e || new Error("failed"));
+      };
 
-    try {
-      const form = new FormData();
-      form.append('file', data);
-      form.set('id', this._tinode.getNextUniqueId());
-      if (avatarFor) {
-        form.set('topic', avatarFor);
-      }
-      xhr.send(form);
-    } catch (err) {
-      if (toReject) {
-        toReject(err);
-      }
-      if (onFailure) {
-        onFailure(null);
-      }
-    }
+      xhr.onabort = function(e) {
+        reject(new Error("upload cancelled by user"));
+      };
 
-    return result;
+      try {
+        const form = new FormData();
+        form.append('file', data);
+        form.set('id', this._tinode.getNextUniqueId());
+        if (avatarFor) {
+          form.set('topic', avatarFor);
+        }
+        xhr.send(form);
+      } catch (err) {
+        reject(err);
+      }
+    });
   }
   /**
    * Start uploading the file to default endpoint.
