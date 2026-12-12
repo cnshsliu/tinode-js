@@ -5323,6 +5323,15 @@ class Topic {
     }
     versions.forEach(callback, undefined, undefined, context);
   }
+  localMessages(opts) {
+    if (!this._tinode || !this._tinode._db) {
+      return Promise.reject(new Error("the local store is not available: connect with persist enabled"));
+    }
+    const limit = opts && opts.limit || 100;
+    return this._tinode._db.readMessages(this.name, {
+      limit
+    }).then(rows => (rows || []).slice().sort((a, b) => ((a && a.seq) | 0) - ((b && b.seq) | 0)));
+  }
   messages(callback, sinceId, beforeId, context) {
     const cb = callback || this.onData;
     if (cb) {

@@ -271,3 +271,35 @@ describe('Reporting a publish the server refused', () => {
     expect(pub._failed).toBeFalsy();
   });
 });
+
+describe('Reading messages stored on this device', () => {
+  const topicWith = (rows, withDb = true) => {
+    const topic = new Topic('grpTest');
+    topic._tinode = { _db: withDb ? { readMessages: jest.fn(() => Promise.resolve(rows)) } : null };
+    return topic;
+  };
+
+  test('returns the stored page oldest first', async () => {
+    const topic = topicWith([{ seq: 3 }, { seq: 1 }, { seq: 2 }]);
+    const out = await topic.localMessages({ limit: 5 });
+    expect(out.map(m => m.seq)).toEqual([1, 2, 3]);
+    expect(topic._tinode._db.readMessages).toHaveBeenCalledWith('grpTest', { limit: 5 });
+  });
+
+  test('a page size is defaulted', async () => {
+    const topic = topicWith([]);
+    await topic.localMessages();
+    expect(topic._tinode._db.readMessages).toHaveBeenCalledWith('grpTest', { limit: 100 });
+  });
+
+  // The store resolves an empty array when persist is off; a summary of a day with no
+  // messages must read as "nothing that day", not as a failure.
+  test('an absent or empty store is empty, not an error', async () => {
+    expect(await topicWith(null).localMessages()).toEqual([]);
+    expect(await topicWith([]).localMessages()).toEqual([]);
+  });
+
+  test('a missing store rejects instead of hanging', async () => {
+    await expect(topicWith(null, false).localMessages()).rejects.toBeInstanceOf(Error);
+  });
+});

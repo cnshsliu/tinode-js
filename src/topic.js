@@ -1221,6 +1221,31 @@ export default class Topic {
    * @param {number} beforeId - Optional seqId to stop iterating before it is reached (exclusive).
    * @param {Object} context - Value of `this` inside the `callback`.
    */
+  /**
+   * Read the messages this device has stored for the topic, without attaching to it.
+   *
+   * The server keeps no history: it deletes a message once every member has acknowledged
+   * it (PRD D6). A conversation which is not open therefore has its content in one place
+   * only — on this device. This is the read for that: a page of the local store, oldest
+   * first, for work which spans conversations such as a daily summary.
+   *
+   * @memberof Tinode.Topic#
+   *
+   * @param {Object=} opts - {limit} how many messages to return, default 100.
+   *
+   * @returns {Promise<Array>} resolved with stored messages, oldest first; empty when the
+   * store is off or nothing is kept for this topic.
+   */
+  localMessages(opts) {
+    if (!this._tinode || !this._tinode._db) {
+      return Promise.reject(new Error("the local store is not available: connect with persist enabled"));
+    }
+    const limit = (opts && opts.limit) || 100;
+    // The store walks backwards from the newest; a summary wants them in order.
+    return this._tinode._db.readMessages(this.name, { limit })
+      .then(rows => (rows || []).slice().sort((a, b) => ((a && a.seq) | 0) - ((b && b.seq) | 0)));
+  }
+
   messages(callback, sinceId, beforeId, context) {
     const cb = (callback || this.onData);
     if (cb) {
