@@ -363,6 +363,13 @@ export default class Topic {
     pub._failed = false;
     // Keep the outgoing message in the local store right away: it is shown as
     // "sending" and gets its server sequence number by swapMessageId below.
+    // It gets a temporary sequence number first, the way publishDraft does:
+    // the local cache is unique by seq, and two messages without one compare
+    // equal (undefined - undefined = NaN), so consecutive direct publishes
+    // would overwrite each other and only the last would remain.
+    if (!Number.isFinite(pub.seq)) {
+      pub.seq = this._getQueuedSeqId();
+    }
     this._messages.put(pub);
 
     // Extract refereces to attachments and out of band image records.

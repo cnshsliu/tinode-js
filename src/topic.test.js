@@ -278,6 +278,126 @@ describe('Reporting a publish the server refused', () => {
   });
 });
 
+describe('Consecutive publishes on the same topic', () => {
+  // The app sends one message at a time: publish -> reply -> next publish. The local
+  // cache (_messages, keyed by seq with unique=true) must hold every message and the
+  // store must have all of them, or the UI shows only the last one (each new message
+  // overwrote the previous). This reproduces sending three messages in a row.
+  const makeTopic = (reply) => {
+    const db = {
+      addMessage: jest.fn(),
+      remMessages: jest.fn(),
+      addDelLog: jest.fn(),
+      updTopic: jest.fn(),
+      readMessages: jest.fn(() => Promise.resolve([])),
+      readDelLog: jest.fn(() => Promise.resolve([])),
+      updMessageStatus: jest.fn()
+    };
+    const topic = new Topic('grpTest');
+    topic._tinode = {
+      _db: db,
+      isMe: () => false,
+      logger: jest.fn(),
+      getCurrentUserID: () => 'usrMe',
+      getMeTopic: () => ({ _refreshContact: jest.fn() }),
+      // Same shape as Tinode.createMessage: a pub packet without a seq.
+      createMessage: (name, data, noEcho) => ({
+        id: 'pub' + Math.random().toString(36).slice(2),
+        topic: name,
+        noecho: !!noEcho,
+        content: typeof data == 'string' ? data : data
+      }),
+      publishMessage: reply,
+      note: jest.fn()
+    };
+    topic._attached = true;
+    return topic;
+  };
+  const replyWith = seqs => {
+    let next = 0;
+    return () => Promise.resolve({
+      code: 200,
+      ts: new Date(),
+      params: { seq: seqs[next++] }
+    });
+  };
+
+  test('sending three messages in a row keeps all three', async () => {
+    const topic = makeTopic(replyWith([1, 2, 3]));
+
+    await topic.publish('first', true);
+    await topic.publish('second', true);
+    await topic.publish('third', true);
+
+    const seqs = [];
+    topic.messages(m => seqs.push(m.content));
+    expect(seqs).toEqual(['first', 'second', 'third']);
+    expect(topic.messageCount()).toBe(3);
+    expect(topic.maxMsgSeq()).toBe(3);
+    // Every message ends up in the store under its server number.
+    const stored = topic._tinode._db.addMessage.mock.calls.map(c => c[0].seq);
+    expect(stored).toEqual(expect.arrayContaining([1, 2, 3]));
+  });
+
+  test('concurrent publishes each keep their place', async () => {
+    // No _sending gate in this fork: two publishes can be in flight at once.
+    // Every message must survive in the cache and in the store.
+    const topic = makeTopic(replyWith([1, 2, 3]));
+
+    await Promise.all([
+      topic.publish('a', true),
+      topic.publish('b', true),
+      topic.publish('c', true)
+    ]);
+
+    const seqs = [];
+    topic.messages(m => seqs.push(m.content));
+    expect(seqs).toEqual(['a', 'b', 'c']);
+    expect(topic.maxMsgSeq()).toBe(3);
+  });
+
+  test('an existing message in the store is not removed when a new one is sent', async () => {
+    const topic = makeTopic(replyWith([2, 3]));
+    // The device already kept this message under seq 1.
+    await topic._tinode._db.readMessages.mockResolvedValue([{ seq: 1, content: 'old', from: 'usrMe', ts: new Date() }]);
+    await topic._loadMessages(topic._tinode._db, {});
+
+    await topic.publish('new', true);
+
+    // remMessages(topic, <finite seq>) deletes by [topic, seq]; a delete of anything
+    // other than the temp number of the message being sent would hit real history.
+    const deleted = topic._tinode._db.remMessages.mock.calls;
+    for (const [name, from] of deleted) {
+      expect(name).toBe('grpTest');
+      expect(from === undefined || !Number.isFinite(from) || from >= 0xFFFFFFF).toBe(true);
+    }
+    const seqs = [];
+    topic.messages(m => seqs.push(m.content));
+    expect(seqs).toEqual(['old', 'new']);
+  });
+
+  test('a failed publish leaves the earlier messages in place', async () => {
+    const failure = Object.assign(new Error('no connection'), { code: 503 });
+    const topic = makeTopic((() => {
+      let calls = 0;
+      return () => {
+        calls++;
+        return calls == 1 ? Promise.reject(failure) : Promise.resolve({ code: 200, ts: new Date(), params: { seq: 2 } });
+      };
+    })());
+
+    await topic.publish('first').catch(() => {});
+    await topic.publish('second');
+
+    const seqs = [];
+    topic.messages(m => seqs.push(m.content));
+    // The failed message stays (marked failed), the new one does not push it out.
+    expect(seqs).toContain('first');
+    expect(seqs).toContain('second');
+    expect(topic.messageCount()).toBe(2);
+  });
+});
+
 describe('Reading messages stored on this device', () => {
   const topicWith = (rows, withDb = true) => {
     const topic = new Topic('grpTest');

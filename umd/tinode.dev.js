@@ -4839,6 +4839,9 @@ class Topic {
     }
     pub._sending = true;
     pub._failed = false;
+    if (!Number.isFinite(pub.seq)) {
+      pub.seq = this._getQueuedSeqId();
+    }
     this._messages.put(pub);
     let attachments = null;
     if (_drafty_js__WEBPACK_IMPORTED_MODULE_4__["default"].hasEntities(pub.content)) {
