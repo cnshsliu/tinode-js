@@ -1231,7 +1231,7 @@ export default class Topic {
    *
    * @memberof Tinode.Topic#
    *
-   * @param {Object=} opts - {limit} how many messages to return, default 100.
+   * @param {Object=} opts - limit (default 100) and optional exclusive before sequence ID.
    *
    * @returns {Promise<Array>} resolved with stored messages, oldest first; empty when the
    * store is off or nothing is kept for this topic.
@@ -1242,8 +1242,12 @@ export default class Topic {
     }
     const limit = (opts && opts.limit) || 100;
     // The store walks backwards from the newest; a summary wants them in order.
-    return this._tinode._db.readMessages(this.name, { limit })
-      .then(rows => (rows || []).slice().sort((a, b) => ((a && a.seq) | 0) - ((b && b.seq) | 0)));
+    const query = {limit};
+    if (opts && opts.before > 0) {
+      query.before = opts.before; // exclusive sequence cursor for the next older page
+    }
+    return this._tinode._db.readMessages(this.name, query)
+      .then(rows => (rows || []).slice().sort((a, b) => a.seq - b.seq));
   }
 
   messages(callback, sinceId, beforeId, context) {
@@ -2214,6 +2218,14 @@ export default class Topic {
   // Get local seqId for a queued message.
   _getQueuedSeqId() {
     return this._queuedSeqId++;
+  }
+
+  // IndexedDB keys subscribers by uid; the live topic uses user. Restoring is
+  // not a new {meta} update: do not persist the same record again.
+  _restoreSubscription({uid, topic, ...sub}) {
+    if (uid && topic === this.name) {
+      this._updateCachedUser(uid, {...sub, user: uid, online: false});
+    }
   }
 
   // Load most recent messages from persistent cache.

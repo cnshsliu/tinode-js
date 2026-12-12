@@ -5328,9 +5328,13 @@ class Topic {
       return Promise.reject(new Error("the local store is not available: connect with persist enabled"));
     }
     const limit = opts && opts.limit || 100;
-    return this._tinode._db.readMessages(this.name, {
+    const query = {
       limit
-    }).then(rows => (rows || []).slice().sort((a, b) => ((a && a.seq) | 0) - ((b && b.seq) | 0)));
+    };
+    if (opts && opts.before > 0) {
+      query.before = opts.before;
+    }
+    return this._tinode._db.readMessages(this.name, query).then(rows => (rows || []).slice().sort((a, b) => a.seq - b.seq));
   }
   messages(callback, sinceId, beforeId, context) {
     const cb = callback || this.onData;
@@ -5968,6 +5972,19 @@ class Topic {
   }
   _getQueuedSeqId() {
     return this._queuedSeqId++;
+  }
+  _restoreSubscription({
+    uid,
+    topic,
+    ...sub
+  }) {
+    if (uid && topic === this.name) {
+      this._updateCachedUser(uid, {
+        ...sub,
+        user: uid,
+        online: false
+      });
+    }
   }
   _loadMessages(db, query) {
     query = query || {};
@@ -6682,7 +6699,7 @@ class Tinode {
           delete topic._new;
           prom.push(topic._loadMessages(this._db));
           prom.push(this._db.mapSubscriptions(topic.name, sub => {
-            topic._processMetaSubs([sub], true);
+            topic._restoreSubscription(sub);
           }));
         });
       }).then(_ => {

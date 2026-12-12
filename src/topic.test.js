@@ -23,6 +23,12 @@ describe('Topic subscription persistence', () => {
     topic._cachePutUser = topic._tinode._cachePutUser;
   });
 
+  test('a subscription restored from IndexedDB has a user key and is not written back', () => {
+    topic._restoreSubscription({topic: 'grpTest', uid: 'usrAlice', updated: new Date()});
+    expect(topic._users.usrAlice.user).toBe('usrAlice');
+    expect(db.updSubscription).not.toHaveBeenCalled();
+  });
+
   test('persists a received subscriber update', () => {
     const sub = {
       user: 'usrAlice',
@@ -284,6 +290,12 @@ describe('Reading messages stored on this device', () => {
     const out = await topic.localMessages({ limit: 5 });
     expect(out.map(m => m.seq)).toEqual([1, 2, 3]);
     expect(topic._tinode._db.readMessages).toHaveBeenCalledWith('grpTest', { limit: 5 });
+  });
+
+  test('an older page can be read without subscribing', async () => {
+    const topic = topicWith([]);
+    await topic.localMessages({ before: 50, limit: 20 });
+    expect(topic._tinode._db.readMessages).toHaveBeenCalledWith('grpTest', { before: 50, limit: 20 });
   });
 
   test('a page size is defaulted', async () => {

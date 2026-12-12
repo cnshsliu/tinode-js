@@ -446,7 +446,7 @@ export class Tinode {
           // Request to load messages and save the promise.
           prom.push(topic._loadMessages(this._db));
           prom.push(this._db.mapSubscriptions(topic.name, sub => {
-            topic._processMetaSubs([sub], /* skipSubcnt= */ true);
+            topic._restoreSubscription(sub);
           }));
         });
       }).then(_ => {
