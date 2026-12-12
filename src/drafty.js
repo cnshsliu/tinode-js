@@ -1178,6 +1178,22 @@ Drafty.appendAudio = function(content, audioDesc) {
 }
 
 /**
+ * Append a video to the content, the way appendAudio appends a recording.
+ *
+ * @param {object|null} content Content to append to or null to start a new one.
+ * @param {object} videoDesc See Drafty.insertVideo.
+ *
+ * @returns {object} A new or modified content.
+ */
+Drafty.appendVideo = function(content, videoDesc) {
+  content = content || {
+    txt: ''
+  };
+  content.txt += ' ';
+  return Drafty.insertVideo(content, content.txt.length - 1, videoDesc);
+}
+
+/**
  * Description of a file to attach.
  * @typedef {Object} AttachmentDesc
  * @memberof Drafty

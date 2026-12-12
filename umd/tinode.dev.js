@@ -2259,6 +2259,13 @@ Drafty.appendAudio = function (content, audioDesc) {
   content.txt += ' ';
   return Drafty.insertAudio(content, content.txt.length - 1, audioDesc);
 };
+Drafty.appendVideo = function (content, videoDesc) {
+  content = content || {
+    txt: ''
+  };
+  content.txt += ' ';
+  return Drafty.insertVideo(content, content.txt.length - 1, videoDesc);
+};
 Drafty.attachFile = function (content, attachmentDesc) {
   content = content || {
     txt: ''

@@ -1711,3 +1711,36 @@ test('Drafty.getDownloadUrl sanitizeUrl', () => {
     ref: '/v0/file/s/abc.jpg'
   })).toBe('/v0/file/s/abc.jpg');
 });
+
+test('appendVideo appends a VD entity the way appendAudio appends an AU one', () => {
+  const desc = {
+    mime: 'video/mp4',
+    refurl: '/v0/file/s/clip.mp4',
+    filename: 'clip.mp4',
+    size: 4711,
+    width: 1280,
+    height: 720,
+    duration: 12
+  };
+
+  const alone = Drafty.appendVideo(null, desc);
+  expect(alone.txt).toBe(' ');
+  expect(alone.ent).toEqual([
+    { tp: 'VD', data: { mime: 'video/mp4', ref: '/v0/file/s/clip.mp4', width: 1280, height: 720, duration: 12, name: 'clip.mp4', size: 4711 } }
+  ]);
+  expect(alone.fmt).toEqual([{ at: 0, len: 1, key: 0 }]);
+  expect(Drafty.hasEntities(alone)).toBe(true);
+
+  // After text: the placeholder is the appended space at index 4. Plain text has no
+  // format entry of its own, so the entity is fmt[0], not a second one.
+  const after = Drafty.appendVideo({ txt: 'clip' }, desc);
+  expect(after.txt).toBe('clip ');
+  expect(after.fmt).toEqual([{ at: 4, len: 1, key: 0 }]);
+
+  // A video's own fields survive what a preview and a transcript read.
+  expect(Drafty.entities(alone, d => {
+    expect(d.ref).toBe('/v0/file/s/clip.mp4');
+    expect(d.duration).toBe(12);
+    return false;
+  })).toBeUndefined();
+});
